@@ -52,6 +52,7 @@ Créer un écosystème numérique durable pour :
 - Conforme aux standards WCAG
 - Balises ARIA et structure sémantique
 - Navigation intuitive par sections
+- **Menu burger mobile** — Navigation adaptée pour petits écrans
 - Responsive design (mobile, tablette, desktop)
 - Animations fluides et transitions
 - Notifications toast pour feedback utilisateur
@@ -73,7 +74,6 @@ Créer un écosystème numérique durable pour :
 site-de-recyclage-dechets/
 ├── README.md                      # Documentation complète
 │
-└── frontend/
     ├── index.html                 # SPA principale
     │   ├── Header & Navigation
     │   ├── Sections : Accueil, Collecte, Marketplace, Contact
@@ -83,12 +83,14 @@ site-de-recyclage-dechets/
     ├── style.css                  # Styles & Mise en page
     │   ├── Variables CSS (couleurs, espacements)
     │   ├── Composants réutilisables
+    │   ├── Menu burger mobile (768px breakpoint)
     │   ├── Mise en page responsive
     │   └── Animations & Transitions
     │
     └── script.js                  # Logique applicative
         ├── Gestion d'état
         ├── Navigation & Routing
+        ├── Menu burger & Responsive
         ├── CRUD : Collectes & Produits
         ├── Authentification utilisateur
         ├── Graphiques & Statistiques
@@ -145,7 +147,31 @@ Utilisez ces identifiants pour tester :
 - Briques de verre nettoyées (FCFA 26,000)
 ```
 
-## 🔧 Configuration & Personnalisation
+## � Menu Burger Mobile
+
+Le projet inclut un **menu burger responsive** pour une expérience optimale sur mobile :
+
+### Caractéristiques
+- 🍔 Bouton burger animé (hamburger ↔ croix)
+- 📲 Menu plein écran sur mobile (breakpoint 768px)
+- ⚡ Animations fluides avec transitions CSS
+- 🎯 Fermeture automatique après navigation
+- ♿ Support complet WCAG (aria-expanded, aria-labels)
+- 🖱️ Fermeture au clic en dehors du menu
+- 📱 Responsive automatique au redimensionnement
+
+### Fonctions JavaScript
+```javascript
+toggleMobileMenu()      // Bascule l'ouverture/fermeture du menu
+closeMobileMenu()       // Ferme le menu
+```
+
+### Comportement
+- **Desktop** : Navigation horizontale classique
+- **Tablette** : Menu burger actif (< 768px)
+- **Mobile** : Menu plein écran avec animation
+
+## �🔧 Configuration & Personnalisation
 
 Les paramètres principaux sont dans `script.js` :
 
