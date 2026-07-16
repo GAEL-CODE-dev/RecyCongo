@@ -1,15 +1,22 @@
-/* ===== STORAGE ===== */
-const STORE = {
-  get(key, fallback) {
-    try {
-      const v = localStorage.getItem('rc_' + key);
-      return v ? JSON.parse(v) : fallback;
-    } catch { return fallback; }
-  },
-  set(key, value) {
-    localStorage.setItem('rc_' + key, JSON.stringify(value));
+/* ===== API ===== */
+const API = 'http://localhost:5000/api';
+
+let token = localStorage.getItem('rc_token') || null;
+
+async function api(endpoint, options = {}) {
+  const config = {
+    headers: { 'Content-Type': 'application/json' },
+    ...options
+  };
+  if (token) config.headers['Authorization'] = 'Bearer ' + token;
+  if (options.body && typeof options.body === 'object') {
+    config.body = JSON.stringify(options.body);
   }
-};
+  const res = await fetch(API + endpoint, config);
+  const data = await res.json();
+  if (!data.success) throw new Error(data.message || 'Erreur serveur');
+  return data;
+}
 
 /* ===== CONSTANTS ===== */
 const FCFA = 'FCFA';
@@ -19,15 +26,9 @@ function formatFCFA(amount) {
 }
 
 /* ===== STATE ===== */
-let currentUser = STORE.get('user', null);
-let collectes = STORE.get('collectes', []);
-let products = STORE.get('products', [
-  { id: 1, titre: 'Bouteilles plastique recyclées', description: 'Lot de bouteilles PET recyclées', categorie: 'plastique', prix: 16500, quantite: 12, date: new Date().toISOString() },
-  { id: 2, titre: 'Cartons pliés pour recyclage', description: 'Cartons collectés et triés', categorie: 'papier', prix: 12000, quantite: 8, date: new Date().toISOString() },
-  { id: 3, titre: 'Briques de verre nettoyées', description: 'Verre prêt à la transformation', categorie: 'verre', prix: 26000, quantite: 5, date: new Date().toISOString() }
-]);
-let messages = STORE.get('messages', []);
-let users = STORE.get('users', []);
+let currentUser = null;
+let collectes = [];
+let products = [];
 let collecteChart = null;
 
 /* ===== NAVIGATION ===== */
@@ -46,52 +47,74 @@ function navigate(section) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
   if (section === 'collecte') {
-    afficherCollectes();
+    chargerCollectes();
   }
   if (section === 'marketplace') {
-    renderProducts();
+    chargerProduits();
+  }
+  if (section === 'home') {
+    chargerStats();
+    chargerMeteo();
   }
 }
-
-/* ===== MOBILE MENU ===== */
-function toggleMobileMenu() {
-  const burgerBtn = document.getElementById('burgerBtn');
-  const navMenu = document.getElementById('navMenu');
-  burgerBtn.classList.toggle('active');
-  navMenu.classList.toggle('open');
-  burgerBtn.setAttribute('aria-expanded', burgerBtn.classList.contains('active') ? 'true' : 'false');
-}
-
-function closeMobileMenu() {
-  const burgerBtn = document.getElementById('burgerBtn');
-  const navMenu = document.getElementById('navMenu');
-  burgerBtn.classList.remove('active');
-  navMenu.classList.remove('open');
-  burgerBtn.setAttribute('aria-expanded', 'false');
-}
-
-// Fermer le menu si on clique en dehors
-document.addEventListener('click', (e) => {
-  const burgerBtn = document.getElementById('burgerBtn');
-  const navMenu = document.getElementById('navMenu');
-  if (burgerBtn && navMenu && !burgerBtn.contains(e.target) && !navMenu.contains(e.target)) {
-    closeMobileMenu();
-  }
-});
-
-// Fermer le menu au redimensionnement si on passe au desktop
-window.addEventListener('resize', () => {
-  if (window.innerWidth > 768) {
-    closeMobileMenu();
-  }
-});
 
 /* ===== AUTH ===== */
-function openAuthModal() {
-  if (currentUser) {
-    logout();
-    return;
+async function handleLogin(e) {
+  e.preventDefault();
+  const email = document.getElementById('loginEmail').value.trim();
+  const password = document.getElementById('loginPassword').value.trim();
+  if (!email || !password) return showToast('Remplissez tous les champs', false);
+
+  try {
+    const res = await api('/auth/login', {
+      method: 'POST',
+      body: { email, password }
+    });
+    token = res.data.token;
+    localStorage.setItem('rc_token', token);
+    currentUser = res.data.user;
+    updateAuthUI();
+    closeAuthModal();
+    showToast('Connecte en tant que ' + currentUser.fullname, true);
+  } catch (err) {
+    showToast(err.message, false);
   }
+}
+
+async function handleRegister(e) {
+  e.preventDefault();
+  const fullname = document.getElementById('regNom').value.trim();
+  const email = document.getElementById('regEmail').value.trim();
+  const password = document.getElementById('regPassword').value.trim();
+  const phone = document.getElementById('regTelephone').value.trim();
+  if (!fullname || !email || !password) return showToast('Nom, email et mot de passe requis', false);
+
+  try {
+    const res = await api('/auth/register', {
+      method: 'POST',
+      body: { fullname, email, phone, password }
+    });
+    token = res.data.token;
+    localStorage.setItem('rc_token', token);
+    currentUser = res.data.user;
+    updateAuthUI();
+    closeAuthModal();
+    showToast('Compte cree avec succes !', true);
+  } catch (err) {
+    showToast(err.message, false);
+  }
+}
+
+function logout() {
+  token = null;
+  currentUser = null;
+  localStorage.removeItem('rc_token');
+  updateAuthUI();
+  showToast('Deconnecte', true);
+}
+
+function openAuthModal() {
+  if (currentUser) { logout(); return; }
   document.getElementById('authModal').classList.add('open');
   document.getElementById('loginEmail').focus();
 }
@@ -113,73 +136,16 @@ function showLogin() {
 function updateAuthUI() {
   const section = document.getElementById('authSection');
   if (currentUser) {
-    const initial = currentUser.nom.charAt(0).toUpperCase();
-    section.innerHTML = `
-      <div class="user-menu">
-        <div class="user-avatar">${esc(initial)}</div>
-        <span style="font-size:.85rem;font-weight:600;color:var(--gray-700)">${esc(currentUser.nom)}</span>
-        <button class="logout-btn" onclick="logout()">D&eacute;connexion</button>
-      </div>`;
+    const initial = currentUser.fullname.charAt(0).toUpperCase();
+    section.innerHTML =
+      '<div class="user-menu">' +
+        '<div class="user-avatar">' + esc(initial) + '</div>' +
+        '<span style="font-size:.85rem;font-weight:600;color:var(--gray-700)">' + esc(currentUser.fullname) + '</span>' +
+        '<button class="logout-btn" onclick="logout()">Deconnexion</button>' +
+      '</div>';
   } else {
     section.innerHTML = '<a href="#" class="auth-btn" onclick="openAuthModal()">Connexion</a>';
   }
-}
-
-function handleLogin(e) {
-  e.preventDefault();
-  const email = document.getElementById('loginEmail').value.trim();
-  const password = document.getElementById('loginPassword').value.trim();
-  if (!email || !password) return showToast('Remplissez tous les champs', false);
-
-  const user = users.find(u => u.email === email);
-  if (!user || user.password !== password) return showToast('Email ou mot de passe incorrect', false);
-
-  currentUser = { id: user.id, nom: user.nom, email: user.email, role: user.role };
-  STORE.set('user', currentUser);
-  updateAuthUI();
-  closeAuthModal();
-  showToast('Connecte en tant que ' + currentUser.nom, true);
-  document.getElementById('loginEmail').value = '';
-  document.getElementById('loginPassword').value = '';
-}
-
-function handleRegister(e) {
-  e.preventDefault();
-  const nom = document.getElementById('regNom').value.trim();
-  const email = document.getElementById('regEmail').value.trim();
-  const password = document.getElementById('regPassword').value.trim();
-  const telephone = document.getElementById('regTelephone').value.trim();
-  const quartier = document.getElementById('regQuartier').value.trim();
-  if (!nom || !email || !password) return showToast('Nom, email et mot de passe requis', false);
-
-  if (users.find(u => u.email === email)) return showToast('Cet email est deja utilise', false);
-
-  const newUser = {
-    id: users.length + 1,
-    nom, email, password, telephone, quartier,
-    role: 'particulier',
-    date: new Date().toISOString()
-  };
-  users.push(newUser);
-  STORE.set('users', users);
-
-  currentUser = { id: newUser.id, nom, email, role: 'particulier' };
-  STORE.set('user', currentUser);
-  updateAuthUI();
-  closeAuthModal();
-  showToast('Compte cree avec succes !', true);
-  document.getElementById('regNom').value = '';
-  document.getElementById('regEmail').value = '';
-  document.getElementById('regPassword').value = '';
-  document.getElementById('regTelephone').value = '';
-  document.getElementById('regQuartier').value = '';
-}
-
-function logout() {
-  currentUser = null;
-  STORE.set('user', null);
-  updateAuthUI();
-  showToast('Deconnecte', true);
 }
 
 /* ===== TOAST ===== */
@@ -192,28 +158,27 @@ function showToast(message, success = true) {
   toast._timer = setTimeout(() => toast.classList.remove('show'), 3000);
 }
 
-/* ===== HOME STATS ===== */
-function animateStats() {
-  const targets = [
-    { id: 'stat-kg', end: 12500 },
-    { id: 'stat-co2', end: 8200 },
-    { id: 'stat-jobs', end: 35 },
-    { id: 'stat-collectes', end: 142 }
-  ];
-  targets.forEach(({ id, end }) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    let count = 0;
-    const step = Math.max(1, Math.floor(end / 80));
-    const interval = setInterval(() => {
-      count += step;
-      if (count >= end) { count = end; clearInterval(interval); }
-      el.textContent = count.toLocaleString();
-    }, 20);
-  });
+/* ===== HOME ===== */
+async function chargerStats() {
+  try {
+    const res = await api('/dashboard/stats');
+    const s = res.data;
+    document.getElementById('stat-kg').textContent = Number(s.total_kg_recycled).toLocaleString('fr-FR');
+    document.getElementById('stat-co2').textContent = Number(s.co2_saved).toLocaleString('fr-FR');
+    document.getElementById('stat-jobs').textContent = s.jobs_created;
+    document.getElementById('stat-collectes').textContent = s.total_collections;
+  } catch {
+    document.getElementById('stat-kg').textContent = '—';
+    document.getElementById('stat-co2').textContent = '—';
+    document.getElementById('stat-jobs').textContent = '—';
+    document.getElementById('stat-collectes').textContent = '—';
+  }
 }
 
-/* ===== WEATHER ===== */
+function animateStats() {
+  chargerStats();
+}
+
 function chargerMeteo() {
   const el = document.getElementById('meteo');
   const timeEl = document.getElementById('meteo-time');
@@ -227,38 +192,51 @@ function chargerMeteo() {
       el.innerHTML = '<strong>' + w.temperature + ' &deg;C</strong> &nbsp;|&nbsp; Vent ' + w.windspeed + ' km/h';
       timeEl.textContent = 'Mise a jour : ' + new Date(w.time).toLocaleTimeString('fr-FR');
     })
-    .catch(() => { el.textContent = 'Impossible de charger la meteologie'; });
+    .catch(() => { el.textContent = 'Impossible de charger la meteo'; });
 }
 
 /* ===== COLLECTES ===== */
-function handleCollecteSubmit(e) {
+async function chargerCollectes() {
+  try {
+    const res = await api('/collections');
+    collectes = res.data;
+    afficherCollectes();
+  } catch {
+    collectes = [];
+    afficherCollectes();
+    showToast('Erreur chargement collectes', false);
+  }
+}
+
+async function handleCollecteSubmit(e) {
   e.preventDefault();
+  if (!currentUser) return showToast('Connectez-vous pour creer une collecte', false);
+
   const nom = document.getElementById('nom').value.trim();
   const quartier = document.getElementById('quartier').value.trim();
-  const type = document.getElementById('typeDechet').value;
-  const quantite = parseFloat(document.getElementById('quantite').value);
-  const adresse = document.getElementById('adresse').value.trim();
-  const dateCollecte = document.getElementById('dateCollecte').value;
+  const waste_type = document.getElementById('typeDechet').value;
+  const quantity = parseFloat(document.getElementById('quantite').value);
+  const address = document.getElementById('adresse').value.trim();
+  const pickup_date = document.getElementById('dateCollecte').value;
   const latitude = document.getElementById('latitude').value;
   const longitude = document.getElementById('longitude').value;
   const notes = document.getElementById('notes').value.trim();
 
-  if (!nom || !quartier || !type || isNaN(quantite) || quantite <= 0) {
-    return showToast('Veuillez remplir tous les champs obligatoires', false);
+  if (!nom || !quartier || !waste_type || isNaN(quantity) || quantity <= 0) {
+    return showToast('Remplissez tous les champs obligatoires', false);
   }
 
-  collectes.unshift({
-    id: Date.now(),
-    nom, quartier, type, quantite, adresse, dateCollecte,
-    latitude: latitude || null,
-    longitude: longitude || null,
-    notes,
-    date: new Date().toISOString()
-  });
-  STORE.set('collectes', collectes);
-  e.target.reset();
-  afficherCollectes();
-  showToast('Collecte enregistree avec succes !', true);
+  try {
+    await api('/collections', {
+      method: 'POST',
+      body: { waste_type, quantity, address: address || quartier, latitude: latitude || null, longitude: longitude || null, pickup_date: pickup_date || null }
+    });
+    e.target.reset();
+    await chargerCollectes();
+    showToast('Collecte enregistree !', true);
+  } catch (err) {
+    showToast(err.message, false);
+  }
 }
 
 function afficherCollectes() {
@@ -267,62 +245,37 @@ function afficherCollectes() {
   tbody.innerHTML = '';
 
   if (collectes.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:32px;color:var(--gray-500)">Aucune collecte enregistree.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--gray-500)">Aucune collecte.</td></tr>';
     mettreAJourGraphique();
     return;
   }
 
-  collectes.forEach((c, i) => {
-    const d = c.dateCollecte ? new Date(c.dateCollecte).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-    const safeType = esc(c.type);
-    tbody.innerHTML += `
-      <tr>
-        <td>${esc(c.nom)}</td>
-        <td>${esc(c.quartier)}</td>
-        <td><span class="badge-type badge-${safeType}">${safeType}</span></td>
-        <td>${c.quantite}</td>
-        <td>${d}</td>
-        <td>
-          <button class="btn-icon" onclick="modifierCollecte(${i})" aria-label="Modifier">&#9998;</button>
-          <button class="btn-icon btn-icon-danger" onclick="supprimerCollecte(${i})" aria-label="Supprimer">&#10005;</button>
-        </td>
-      </tr>`;
+  collectes.forEach((c) => {
+    const d = c.pickup_date ? new Date(c.pickup_date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+    tbody.innerHTML +=
+      '<tr>' +
+        '<td>' + esc(c.user_name || '—') + '</td>' +
+        '<td>' + esc(c.address || '—') + '</td>' +
+        '<td><span class="badge-type badge-' + esc(c.waste_type) + '">' + esc(c.waste_type) + '</span></td>' +
+        '<td>' + c.quantity + '</td>' +
+        '<td>' + d + '</td>' +
+        '<td>' +
+          '<button class="btn-icon btn-icon-danger" onclick="supprimerCollecte(' + c.id + ')" aria-label="Supprimer">&times;</button>' +
+        '</td>' +
+      '</tr>';
   });
   mettreAJourGraphique();
 }
 
-function supprimerCollecte(index) {
+async function supprimerCollecte(id) {
   if (!confirm('Supprimer cette collecte ?')) return;
-  collectes.splice(index, 1);
-  STORE.set('collectes', collectes);
-  afficherCollectes();
-  showToast('Collecte supprimee', true);
-}
-
-function modifierCollecte(index) {
-  const c = collectes[index];
-  if (!c) return;
-  document.getElementById('nom').value = c.nom;
-  document.getElementById('quartier').value = c.quartier;
-  document.getElementById('typeDechet').value = c.type;
-  document.getElementById('quantite').value = c.quantite;
-  document.getElementById('adresse').value = c.adresse || '';
-  document.getElementById('dateCollecte').value = c.dateCollecte || '';
-  document.getElementById('latitude').value = c.latitude || '';
-  document.getElementById('longitude').value = c.longitude || '';
-  document.getElementById('notes').value = c.notes || '';
-  collectes.splice(index, 1);
-  STORE.set('collectes', collectes);
-  afficherCollectes();
-  window.scrollTo({ top: document.getElementById('collecteForm').offsetTop - 100, behavior: 'smooth' });
-}
-
-function clearAllCollectes() {
-  if (!confirm('Effacer toutes les collectes ?')) return;
-  collectes = [];
-  STORE.set('collectes', collectes);
-  afficherCollectes();
-  showToast('Toutes les collectes ont ete effacees', true);
+  try {
+    await api('/collections/' + id, { method: 'DELETE' });
+    await chargerCollectes();
+    showToast('Collecte supprimee', true);
+  } catch (err) {
+    showToast(err.message, false);
+  }
 }
 
 function mettreAJourGraphique() {
@@ -330,7 +283,7 @@ function mettreAJourGraphique() {
   if (!ctx || typeof Chart === 'undefined') return;
 
   const counts = {};
-  collectes.forEach(c => { counts[c.type] = (counts[c.type] || 0) + 1; });
+  collectes.forEach(c => { counts[c.waste_type] = (counts[c.waste_type] || 0) + 1; });
   const labels = Object.keys(counts);
   const data = Object.values(counts);
 
@@ -376,8 +329,8 @@ function exportPDF() {
   doc.text('Genere le ' + new Date().toLocaleDateString('fr-FR'), 14, 28);
   doc.autoTable({
     startY: 35,
-    head: [['Nom', 'Quartier', 'Type', 'Poids']],
-    body: collectes.map(c => [c.nom, c.quartier, c.type, String(c.quantite) + ' kg'])
+    head: [['Nom', 'Adresse', 'Type', 'Poids']],
+    body: collectes.map(c => [c.user_name || '—', c.address || '—', c.waste_type, String(c.quantity) + ' kg'])
   });
   doc.save('recycongo-collectes.pdf');
   showToast('PDF exporte', true);
@@ -387,7 +340,12 @@ function exportExcel() {
   if (typeof XLSX === 'undefined') return showToast('Bibliotheque XLSX non chargee', false);
   if (collectes.length === 0) return showToast('Aucune collecte a exporter', false);
 
-  const ws = XLSX.utils.json_to_sheet(collectes.map(c => ({ Nom: c.nom, Quartier: c.quartier, Type: c.type, 'Poids (kg)': c.quantite, Date: c.dateCollecte || '—' })));
+  const ws = XLSX.utils.json_to_sheet(collectes.map(c => ({
+    Nom: c.user_name || '—',
+    Adresse: c.address || '—',
+    Type: c.waste_type,
+    'Poids (kg)': c.quantity
+  })));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Collectes');
   XLSX.writeFile(wb, 'recycongo-collectes.xlsx');
@@ -395,6 +353,17 @@ function exportExcel() {
 }
 
 /* ===== MARKETPLACE ===== */
+async function chargerProduits() {
+  try {
+    const res = await api('/products');
+    products = res.data;
+    renderProducts();
+  } catch {
+    products = [];
+    renderProducts();
+  }
+}
+
 function openAddProductModal() {
   if (!currentUser) return showToast('Connectez-vous pour ajouter un produit', false);
   document.getElementById('productModal').classList.add('open');
@@ -408,26 +377,27 @@ function closeAddProductModal() {
   document.getElementById('productQuantite').value = '1';
 }
 
-function handleAddProduct(e) {
+async function handleAddProduct(e) {
   e.preventDefault();
-  const titre = document.getElementById('productTitre').value.trim();
+  const name = document.getElementById('productTitre').value.trim();
   const description = document.getElementById('productDescription').value.trim();
-  const categorie = document.getElementById('productCategorie').value;
-  const prix = parseFloat(document.getElementById('productPrix').value);
-  const quantite = parseInt(document.getElementById('productQuantite').value) || 1;
+  const category = document.getElementById('productCategorie').value;
+  const price = parseFloat(document.getElementById('productPrix').value);
+  const quantity = parseInt(document.getElementById('productQuantite').value) || 1;
 
-  if (!titre || !categorie || isNaN(prix) || prix <= 0) return showToast('Remplissez tous les champs', false);
+  if (!name || !category || isNaN(price) || price <= 0) return showToast('Remplissez tous les champs', false);
 
-  products.unshift({
-    id: Date.now(),
-    titre, description, categorie, prix, quantite,
-    vendeur: currentUser.nom,
-    date: new Date().toISOString()
-  });
-  STORE.set('products', products);
-  closeAddProductModal();
-  renderProducts();
-  showToast('Produit ajoute avec succes', true);
+  try {
+    await api('/products', {
+      method: 'POST',
+      body: { name, description, category, price, quantity }
+    });
+    closeAddProductModal();
+    await chargerProduits();
+    showToast('Produit ajoute !', true);
+  } catch (err) {
+    showToast(err.message, false);
+  }
 }
 
 function renderProducts() {
@@ -438,8 +408,8 @@ function renderProducts() {
   const search = document.getElementById('searchInput').value.trim().toLowerCase();
 
   const filtered = products.filter(p => {
-    const matchCat = catFilter ? p.categorie === catFilter : true;
-    const matchSearch = search ? [p.titre, p.description, p.categorie].some(v => (v || '').toLowerCase().includes(search)) : true;
+    const matchCat = catFilter ? p.category === catFilter : true;
+    const matchSearch = search ? [p.name, p.description, p.category].some(v => (v || '').toLowerCase().includes(search)) : true;
     return matchCat && matchSearch;
   });
 
@@ -450,19 +420,18 @@ function renderProducts() {
   }
 
   filtered.forEach(p => {
-    const safeTitre = esc(p.titre);
-    grid.innerHTML += `
-      <article class="product-card fade-in">
-        <div class="product-cat-badge" style="background:${getCatColor(p.categorie)}">${esc(p.categorie)}</div>
-        <h3>${safeTitre}</h3>
-        <p>${esc(p.description || 'Aucune description')}</p>
-        <div class="product-meta">
-          <span class="product-price">${formatFCFA(p.prix)}</span>
-          <span class="product-qty">Qt&eacute;: ${p.quantite}</span>
-        </div>
-        <div class="product-vendeur">${p.vendeur ? 'Vendu par ' + esc(p.vendeur) : ''}</div>
-        <button class="btn btn-sm btn-primary" style="width:100%;margin-top:12px" onclick="contacterVendeur('${p.titre.replace(/'/g, "\\'")}')" aria-label="Contacter le vendeur pour ${safeTitre}">Contacter le vendeur</button>
-      </article>`;
+    grid.innerHTML +=
+      '<article class="product-card fade-in">' +
+        '<div class="product-cat-badge" style="background:' + getCatColor(p.category) + '">' + esc(p.category) + '</div>' +
+        '<h3>' + esc(p.name) + '</h3>' +
+        '<p>' + esc(p.description || 'Aucune description') + '</p>' +
+        '<div class="product-meta">' +
+          '<span class="product-price">' + formatFCFA(p.price) + '</span>' +
+          '<span class="product-qty">Qte: ' + p.quantity + '</span>' +
+        '</div>' +
+        '<div class="product-vendeur">' + (p.user_name ? 'Vendu par ' + esc(p.user_name) : '') + '</div>' +
+        '<button class="btn btn-sm btn-primary" style="width:100%;margin-top:12px" onclick="contacterVendeur(\'' + p.name.replace(/'/g, "\\'") + '\')">Contacter le vendeur</button>' +
+      '</article>';
   });
 }
 
@@ -472,11 +441,14 @@ function getCatColor(cat) {
 }
 
 function contacterVendeur(produit) {
-  showToast('Demande envoyee pour "' + produit + '"', true);
+  navigate('contact');
+  document.getElementById('contactSujet').value = 'marketplace';
+  document.getElementById('contactMessage').value = 'Bonjour, je suis interesse par "' + produit + '".';
+  showToast('Message pre-rempli pour "' + produit + '"', true);
 }
 
 /* ===== CONTACT ===== */
-function handleContactSubmit(e) {
+async function handleContactSubmit(e) {
   e.preventDefault();
   const nom = document.getElementById('contactNom').value.trim();
   const email = document.getElementById('contactEmail').value.trim();
@@ -485,10 +457,16 @@ function handleContactSubmit(e) {
 
   if (!nom || !email || !message) return showToast('Remplissez tous les champs', false);
 
-  messages.unshift({ nom, email, sujet, message, date: new Date().toISOString() });
-  STORE.set('messages', messages);
-  e.target.reset();
-  showToast('Message envoye avec succes ! Nous vous repondrons bientot.', true);
+  try {
+    await api('/contact', {
+      method: 'POST',
+      body: { nom, email, sujet, message }
+    });
+    e.target.reset();
+    showToast('Message envoye ! Nous vous repondrons bientot.', true);
+  } catch (err) {
+    showToast(err.message, false);
+  }
 }
 
 /* ===== UTILS ===== */
@@ -498,8 +476,37 @@ function esc(str) {
   });
 }
 
+/* ===== MOBILE MENU ===== */
+function toggleMobileMenu() {
+  const btn = document.getElementById('burgerBtn');
+  const nav = document.getElementById('navMenu');
+  const expanded = btn.getAttribute('aria-expanded') === 'true';
+  btn.classList.toggle('active');
+  nav.classList.toggle('open');
+  btn.setAttribute('aria-expanded', !expanded);
+  document.body.classList.toggle('no-scroll');
+}
+
+function closeMobileMenu() {
+  const btn = document.getElementById('burgerBtn');
+  const nav = document.getElementById('navMenu');
+  btn.classList.remove('active');
+  nav.classList.remove('open');
+  btn.setAttribute('aria-expanded', 'false');
+  document.body.classList.remove('no-scroll');
+}
+
 /* ===== INIT ===== */
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  if (token) {
+    try {
+      const res = await api('/auth/profile');
+      currentUser = res.data.user;
+    } catch {
+      token = null;
+      localStorage.removeItem('rc_token');
+    }
+  }
   updateAuthUI();
 
   const hash = window.location.hash.replace('#', '');
@@ -507,10 +514,10 @@ document.addEventListener('DOMContentLoaded', () => {
     navigate(hash);
   }
 
-  if (document.getElementById('section-home')) {
-    animateStats();
-    chargerMeteo();
-  }
+  chargerMeteo();
+  chargerStats();
+  chargerCollectes();
+  chargerProduits();
 
   document.querySelectorAll('.category-card').forEach(el => {
     el.addEventListener('click', () => {
@@ -519,6 +526,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  afficherCollectes();
-  renderProducts();
+  document.addEventListener('click', (e) => {
+    if (e.target.classList.contains('modal-overlay')) {
+      closeAuthModal();
+      closeAddProductModal();
+    }
+  });
 });

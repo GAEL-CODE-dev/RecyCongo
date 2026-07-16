@@ -1012,9 +1012,12 @@ footer p { font-size: .875rem; }
   border: 0;
 }
 
+.no-scroll {
+  overflow: hidden;
+}
+
 /* ===== RESPONSIVE ===== */
 @media (max-width: 768px) {
-  nav a { font-size: .775rem; padding: 6px 10px; }
   .hero h1 { font-size: 1.7rem; }
   .page-hero h1 { font-size: 1.45rem; }
   .form-row { grid-template-columns: 1fr; }
